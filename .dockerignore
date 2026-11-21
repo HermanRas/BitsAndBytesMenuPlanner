@@ -9,7 +9,7 @@ docs
 tools
 Docs
 docker-compose*.yml
-php-server.dockerfile
+Dockerfile
 .dockerignore
 
 # Runtime data doesn't belong in the image itself — a fresh container

@@ -3,7 +3,7 @@
 # and publishes it.
 #
 # The standalone run matters because the image bakes the app in via COPY
-# (see php-server.dockerfile) specifically so it's runnable on its own; local
+# (see Dockerfile) specifically so it's runnable on its own; local
 # dev's docker-compose.yml bind-mounts over that same path, which would hide
 # a broken COPY/.dockerignore and let a bad image through untested.
 name: image
@@ -44,7 +44,7 @@ jobs:
           pull: true
           no-cache: ${{ github.event_name == 'schedule' }}
           context: .
-          file: php-server.dockerfile
+          file: Dockerfile
           load: true
           tags: bnb-planner:ci
           cache-from: type=gha
@@ -112,7 +112,7 @@ jobs:
         with:
           pull: true
           context: .
-          file: php-server.dockerfile
+          file: Dockerfile
           push: true
           # Two tags on purpose: `latest` is what a host pulls, `sha-…` is
           # what you name when something is wrong with `latest` and you need
