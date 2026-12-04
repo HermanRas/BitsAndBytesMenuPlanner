@@ -42,7 +42,8 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           pull: true
-          no-cache: ${{ github.event_name == 'schedule' }}
+          # From scratch on the weekly run, a manual run, or a push whose commit message has [rebuild].
+          no-cache: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[rebuild]') }}
           context: .
           file: Dockerfile
           load: true
@@ -99,7 +100,7 @@ jobs:
         run: docker rm -f bnb-ci
 
       - name: Log in to GHCR
-        if: (github.event_name == 'push' || github.event_name == 'schedule') && github.ref == 'refs/heads/main'
+        if: (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
@@ -107,7 +108,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Push
-        if: (github.event_name == 'push' || github.event_name == 'schedule') && github.ref == 'refs/heads/main'
+        if: (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
         uses: docker/build-push-action@v6
         with:
           pull: true
