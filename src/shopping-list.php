@@ -372,14 +372,18 @@ $budgetPct = $budget !== null && $budget > 0 ? min(100, ($totalCost / $budget) *
     // Every tick/flag is a form post + redirect, which reloads at the top.
     // Remember where we were and jump back after the reload.
     function keepScroll() {
-      try { sessionStorage.setItem("shopScroll", JSON.stringify({ y: window.scrollY, url: location.pathname + location.search })); } catch (e) { /* storage blocked */ }
+      try { sessionStorage.setItem("shopScroll", JSON.stringify({ y: window.scrollY, main: (document.querySelector("main.app-content") || {}).scrollTop || 0 })); } catch (e) { /* storage blocked */ }
     }
     document.addEventListener("submit", keepScroll, true);
     (function () {
       try {
         const saved = JSON.parse(sessionStorage.getItem("shopScroll") || "null");
         sessionStorage.removeItem("shopScroll");
-        if (saved) window.scrollTo(0, saved.y);
+        if (saved) {
+          window.scrollTo(0, saved.y);
+          const main = document.querySelector("main.app-content");
+          if (main) main.scrollTop = saved.main;
+        }
       } catch (e) { /* ignore */ }
     })();
   </script>
