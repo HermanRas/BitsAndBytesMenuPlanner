@@ -151,8 +151,9 @@ function purchase_qty(float $qty, string $unit): float
 
 /**
  * The cycle's shopping list: one row per ingredient with the total quantity
- * the menu uses, the quantity to buy, and what that purchase costs.
- * @return list<array{id: int, name: string, category: string, unit: string, estimated_price: float, total_qty: float, buy_qty: float, line_total: float}>
+ * the menu uses, the quantity to buy, and what that purchase costs. Items
+ * marked "have enough" for the cycle get skipped = true and a line_total of 0.
+ * @return list<array{id: int, name: string, category: string, unit: string, estimated_price: float, total_qty: float, buy_qty: float, line_total: float, skipped: bool}>
  */
 function cycle_shopping_items(PDO $pdo, int $cycleId): array
 {
@@ -167,12 +168,17 @@ function cycle_shopping_items(PDO $pdo, int $cycleId): array
     );
     $stmt->execute([':cid' => $cycleId]);
 
+    $skippedStmt = $pdo->prepare('SELECT ingredient_id FROM shopping_skips WHERE cycle_id = :cid');
+    $skippedStmt->execute([':cid' => $cycleId]);
+    $skipped = array_flip($skippedStmt->fetchAll(PDO::FETCH_COLUMN));
+
     $items = [];
     foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $row) {
         $row['total_qty'] = (float) $row['total_qty'];
         $row['estimated_price'] = (float) $row['estimated_price'];
         $row['buy_qty'] = purchase_qty($row['total_qty'], $row['unit']);
-        $row['line_total'] = $row['buy_qty'] * $row['estimated_price'];
+        $row['skipped'] = isset($skipped[$row['id']]);
+        $row['line_total'] = $row['skipped'] ? 0.0 : $row['buy_qty'] * $row['estimated_price'];
         $items[] = $row;
     }
 
@@ -181,9 +187,6 @@ function cycle_shopping_items(PDO $pdo, int $cycleId): array
 
 /** Fixed category order for household items, used by the catalog and the shopping list. */
 const HOUSEHOLD_CATEGORIES = ['cleaning', 'self care', 'paper & bags', 'snacks & drinks', 'pets', 'other'];
-
-/** Categories where leftovers from last month often mean there's nothing to buy this cycle. */
-const HOUSEHOLD_SKIPPABLE = ['cleaning', 'self care', 'paper & bags'];
 
 /**
  * Household items that go on every cycle's shopping list (monthly_qty > 0),
@@ -213,7 +216,7 @@ function household_shopping_items(PDO $pdo, ?int $cycleId = null): array
         $row['total_qty'] = (float) $row['total_qty'];
         $row['estimated_price'] = (float) $row['estimated_price'];
         $row['buy_qty'] = purchase_qty($row['total_qty'], $row['unit']);
-        $row['skipped'] = isset($skipped[$row['id']]) && in_array($row['category'], HOUSEHOLD_SKIPPABLE, true);
+        $row['skipped'] = isset($skipped[$row['id']]);
         $row['line_total'] = $row['skipped'] ? 0.0 : $row['buy_qty'] * $row['estimated_price'];
         $items[] = $row;
     }

@@ -60,22 +60,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $user !== null && ($_POST['action']
     exit;
 }
 
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && $user !== null && ($_POST['action'] ?? '') === 'toggle_household_skip') {
-    $itemId = (int) ($_POST['item_id'] ?? 0);
-    $category = $pdo->prepare('SELECT category FROM household_items WHERE id = :id');
-    $category->execute([':id' => $itemId]);
-    if (in_array($category->fetchColumn(), HOUSEHOLD_SKIPPABLE, true)) {
-        $deleted = $pdo->prepare('DELETE FROM household_skips WHERE cycle_id = :cid AND item_id = :iid');
-        $deleted->execute([':cid' => $cycle['id'], ':iid' => $itemId]);
-        if ($deleted->rowCount() === 0) {
-            $pdo->prepare('INSERT INTO household_skips (cycle_id, item_id) VALUES (:cid, :iid)')
-                ->execute([':cid' => $cycle['id'], ':iid' => $itemId]);
-        }
-    }
-    header('Location: ' . $backHere);
-    exit;
-}
-
 // "Price changed" marks live on the item, not the cycle, so they survive
 // until someone updates the price at home (saving the item clears them).
 $priceFlagTables = [
@@ -91,6 +75,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $user !== null && ($_POST['action']
     $deleted->execute([':id' => $id]);
     if ($deleted->rowCount() === 0) {
         $pdo->prepare("INSERT INTO $table ($column) VALUES (:id)")->execute([':id' => $id]);
+    }
+    header('Location: ' . $backHere);
+    exit;
+}
+
+// "Have enough" marks live on the cycle: a leftover from last month means
+// nothing to buy this time round.
+$skipTables = [
+    'ingredient' => ['table' => 'shopping_skips', 'column' => 'ingredient_id'],
+    'household' => ['table' => 'household_skips', 'column' => 'item_id'],
+];
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $user !== null && ($_POST['action'] ?? '') === 'toggle_skip'
+    && isset($skipTables[$_POST['kind'] ?? ''])) {
+    ['table' => $table, 'column' => $column] = $skipTables[$_POST['kind']];
+    $id = (int) ($_POST['id'] ?? 0);
+    $deleted = $pdo->prepare("DELETE FROM $table WHERE cycle_id = :cid AND $column = :id");
+    $deleted->execute([':cid' => $cycle['id'], ':id' => $id]);
+    if ($deleted->rowCount() === 0) {
+        $pdo->prepare("INSERT INTO $table (cycle_id, $column) VALUES (:cid, :id)")
+            ->execute([':cid' => $cycle['id'], ':id' => $id]);
     }
     header('Location: ' . $backHere);
     exit;
@@ -175,11 +180,10 @@ function buy_label(array $item): string
     return $label;
 }
 
-/** One tick-off row, plus its "price changed" tag and (household only) "have enough" toggle. */
+/** One tick-off row, plus its "have enough" and "price changed" toggles. */
 function render_shop_item(array $item, array $section, array $flaggedIds, bool $guest): void
 {
     $skipped = !empty($item['skipped']);
-    $skippable = $section['kind'] === 'household' && in_array($item['category'], HOUSEHOLD_SKIPPABLE, true);
     $checked = isset($section['checked'][$item['id']]);
     $flagged = isset($flaggedIds[$section['kind']][$item['id']]);
     $flagLabel = $flagged ? 'Price change marked — tap to unmark' : 'Mark price as changed';
@@ -204,16 +208,15 @@ function render_shop_item(array $item, array $section, array $flaggedIds, bool $
           <span class="item-qty"><?= htmlspecialchars($qtyLabel) ?></span>
         </form>
       <?php endif; ?>
-      <?php if ($skippable): ?>
-        <?php if ($guest): ?>
-          <?php if ($skipped): ?><span class="price-flag stock on" aria-label="Have enough"><?= STOCK_ICON ?></span><?php endif; ?>
-        <?php else: ?>
-          <form method="post">
-            <input type="hidden" name="action" value="toggle_household_skip">
-            <input type="hidden" name="item_id" value="<?= (int) $item['id'] ?>">
-            <button type="submit" class="price-flag stock <?= $skipped ? 'on' : '' ?>" aria-pressed="<?= $skipped ? 'true' : 'false' ?>" aria-label="<?= $stockLabel ?>" title="<?= $stockLabel ?>"><?= STOCK_ICON ?></button>
-          </form>
-        <?php endif; ?>
+      <?php if ($guest): ?>
+        <?php if ($skipped): ?><span class="price-flag stock on" aria-label="Have enough"><?= STOCK_ICON ?></span><?php endif; ?>
+      <?php else: ?>
+        <form method="post">
+          <input type="hidden" name="action" value="toggle_skip">
+          <input type="hidden" name="kind" value="<?= $section['kind'] ?>">
+          <input type="hidden" name="id" value="<?= (int) $item['id'] ?>">
+          <button type="submit" class="price-flag stock <?= $skipped ? 'on' : '' ?>" aria-pressed="<?= $skipped ? 'true' : 'false' ?>" aria-label="<?= $stockLabel ?>" title="<?= $stockLabel ?>"><?= STOCK_ICON ?></button>
+        </form>
       <?php endif; ?>
       <?php if ($guest): ?>
         <button type="button" class="price-flag <?= $flagged ? 'on' : '' ?>" disabled aria-label="<?= $flagged ? 'Price change marked' : 'Price unchanged' ?>"><?= PRICE_TAG_ICON ?></button>

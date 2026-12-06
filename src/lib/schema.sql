@@ -96,8 +96,14 @@ CREATE TABLE IF NOT EXISTS household_checks (
   PRIMARY KEY (cycle_id, item_id)
 );
 
--- Household items we still have enough of this cycle (cleaning, self care,
--- paper & bags): presence = skip buying, and leave out of the cost.
+-- Items we still have enough of this cycle: presence = skip buying, and
+-- leave out of the cost. One table for meal ingredients, one for household.
+CREATE TABLE IF NOT EXISTS shopping_skips (
+  cycle_id INTEGER NOT NULL REFERENCES menu_cycles(id) ON DELETE CASCADE,
+  ingredient_id INTEGER NOT NULL REFERENCES ingredients(id) ON DELETE CASCADE,
+  PRIMARY KEY (cycle_id, ingredient_id)
+);
+
 CREATE TABLE IF NOT EXISTS household_skips (
   cycle_id INTEGER NOT NULL REFERENCES menu_cycles(id) ON DELETE CASCADE,
   item_id INTEGER NOT NULL REFERENCES household_items(id) ON DELETE CASCADE,
