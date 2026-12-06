@@ -813,6 +813,52 @@ button.check-item {
   color: #FFFFFF;
 }
 
+.price-flag.stock.on {
+  background: var(--accent-strong);
+  border-color: var(--accent-strong);
+}
+
+.check-item.skipped {
+  opacity: 0.55;
+}
+
+.check-item.skipped .item-name {
+  text-decoration: line-through;
+}
+
+.check-item .check-main.static {
+  cursor: default;
+}
+
+.view-toggle {
+  display: inline-flex;
+  margin: 0.9rem 0 0.25rem;
+  border: 1.5px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.view-toggle a {
+  padding: 0.45rem 1rem;
+  font-weight: 600;
+  font-size: 0.9rem;
+  color: var(--text-muted);
+  text-decoration: none;
+}
+
+.view-toggle a.active {
+  background: var(--accent-strong);
+  color: #FFFFFF;
+}
+
+.az-list {
+  margin-top: 0.75rem;
+}
+
+.az-list .check-item {
+  break-inside: avoid;
+}
+
 .price-flag:disabled {
   cursor: default;
 }

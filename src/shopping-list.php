@@ -24,6 +24,15 @@ if ($cycle === null) {
 
 $backHere = 'shopping-list.php?cycle=' . $cycle['id'];
 
+// "By section" or a straight A-Z list, since stores lay items out differently.
+// Remembered in a cookie so ticking an item doesn't flip the view back.
+$view = $_COOKIE['shop_view'] ?? 'category';
+if (in_array($_GET['view'] ?? '', ['category', 'az'], true)) {
+    $view = $_GET['view'];
+    setcookie('shop_view', $view, ['expires' => time() + 31536000, 'path' => '/', 'samesite' => 'Lax']);
+}
+$view = $view === 'az' ? 'az' : 'category';
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && $user !== null && ($_POST['action'] ?? '') === 'toggle_check') {
     $ingredientId = (int) ($_POST['ingredient_id'] ?? 0);
     $exists = $pdo->prepare('SELECT 1 FROM shopping_checks WHERE cycle_id = :cid AND ingredient_id = :iid');
@@ -46,6 +55,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $user !== null && ($_POST['action']
     if ($deleted->rowCount() === 0) {
         $pdo->prepare('INSERT INTO household_checks (cycle_id, item_id) VALUES (:cid, :iid)')
             ->execute([':cid' => $cycle['id'], ':iid' => $itemId]);
+    }
+    header('Location: ' . $backHere);
+    exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $user !== null && ($_POST['action'] ?? '') === 'toggle_household_skip') {
+    $itemId = (int) ($_POST['item_id'] ?? 0);
+    $category = $pdo->prepare('SELECT category FROM household_items WHERE id = :id');
+    $category->execute([':id' => $itemId]);
+    if (in_array($category->fetchColumn(), HOUSEHOLD_SKIPPABLE, true)) {
+        $deleted = $pdo->prepare('DELETE FROM household_skips WHERE cycle_id = :cid AND item_id = :iid');
+        $deleted->execute([':cid' => $cycle['id'], ':iid' => $itemId]);
+        if ($deleted->rowCount() === 0) {
+            $pdo->prepare('INSERT INTO household_skips (cycle_id, item_id) VALUES (:cid, :iid)')
+                ->execute([':cid' => $cycle['id'], ':iid' => $itemId]);
+        }
     }
     header('Location: ' . $backHere);
     exit;
@@ -81,7 +106,7 @@ $checkedStmt = $pdo->prepare('SELECT ingredient_id FROM shopping_checks WHERE cy
 $checkedStmt->execute([':cid' => $cycle['id']]);
 $checkedIds = array_flip($checkedStmt->fetchAll(PDO::FETCH_COLUMN));
 
-$householdItems = household_shopping_items($pdo);
+$householdItems = household_shopping_items($pdo, (int) $cycle['id']);
 
 $householdCheckedStmt = $pdo->prepare('SELECT item_id FROM household_checks WHERE cycle_id = :cid');
 $householdCheckedStmt->execute([':cid' => $cycle['id']]);
@@ -120,7 +145,20 @@ $sections = [
     ['heading' => 'Household', 'byCategory' => $householdByCategory, 'checked' => $householdCheckedIds, 'action' => 'toggle_household_check', 'field' => 'item_id', 'kind' => 'household'],
 ];
 
+// A-Z view: every item from both halves in one list, tagged with its section.
+$flatItems = [];
+foreach ($sections as $section) {
+    foreach ($section['byCategory'] as $categoryItems) {
+        foreach ($categoryItems as $item) {
+            $flatItems[] = ['item' => $item, 'section' => $section];
+        }
+    }
+}
+usort($flatItems, fn($a, $b) => strcasecmp($a['item']['name'], $b['item']['name']));
+
 const PRICE_TAG_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><circle cx="7.5" cy="7.5" r="1.5"/></svg>';
+
+const STOCK_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="m3 8 9 5 9-5M12 13v8"/></svg>';
 
 function format_qty(float $qty): string
 {
@@ -135,6 +173,60 @@ function buy_label(array $item): string
         $label .= ' (uses ' . format_qty($item['total_qty']) . ')';
     }
     return $label;
+}
+
+/** One tick-off row, plus its "price changed" tag and (household only) "have enough" toggle. */
+function render_shop_item(array $item, array $section, array $flaggedIds, bool $guest): void
+{
+    $skipped = !empty($item['skipped']);
+    $skippable = $section['kind'] === 'household' && in_array($item['category'], HOUSEHOLD_SKIPPABLE, true);
+    $checked = isset($section['checked'][$item['id']]);
+    $flagged = isset($flaggedIds[$section['kind']][$item['id']]);
+    $flagLabel = $flagged ? 'Price change marked — tap to unmark' : 'Mark price as changed';
+    $stockLabel = $skipped ? 'Have enough this month — tap to buy it again' : 'Have enough left — skip this month';
+    $qtyLabel = $skipped ? 'Have enough — not buying' : buy_label($item) . ' · R' . number_format($item['line_total'], 2);
+    $name = htmlspecialchars($item['name']);
+    $classes = 'check-item' . ($checked ? ' checked' : '') . ($skipped ? ' skipped' : '');
+    ?>
+    <div class="<?= $classes ?>">
+      <?php if ($guest || $skipped): ?>
+        <div class="check-main static">
+          <input type="checkbox" <?= $checked ? 'checked' : '' ?> disabled>
+          <span class="item-name"><?= $name ?></span>
+          <span class="item-qty"><?= htmlspecialchars($qtyLabel) ?></span>
+        </div>
+      <?php else: ?>
+        <form method="post" class="check-main" onclick="keepScroll(); this.submit()">
+          <input type="hidden" name="action" value="<?= $section['action'] ?>">
+          <input type="hidden" name="<?= $section['field'] ?>" value="<?= (int) $item['id'] ?>">
+          <input type="checkbox" <?= $checked ? 'checked' : '' ?> tabindex="-1" aria-label="Bought <?= htmlspecialchars($item['name'], ENT_QUOTES) ?>">
+          <span class="item-name"><?= $name ?></span>
+          <span class="item-qty"><?= htmlspecialchars($qtyLabel) ?></span>
+        </form>
+      <?php endif; ?>
+      <?php if ($skippable): ?>
+        <?php if ($guest): ?>
+          <?php if ($skipped): ?><span class="price-flag stock on" aria-label="Have enough"><?= STOCK_ICON ?></span><?php endif; ?>
+        <?php else: ?>
+          <form method="post">
+            <input type="hidden" name="action" value="toggle_household_skip">
+            <input type="hidden" name="item_id" value="<?= (int) $item['id'] ?>">
+            <button type="submit" class="price-flag stock <?= $skipped ? 'on' : '' ?>" aria-pressed="<?= $skipped ? 'true' : 'false' ?>" aria-label="<?= $stockLabel ?>" title="<?= $stockLabel ?>"><?= STOCK_ICON ?></button>
+          </form>
+        <?php endif; ?>
+      <?php endif; ?>
+      <?php if ($guest): ?>
+        <button type="button" class="price-flag <?= $flagged ? 'on' : '' ?>" disabled aria-label="<?= $flagged ? 'Price change marked' : 'Price unchanged' ?>"><?= PRICE_TAG_ICON ?></button>
+      <?php else: ?>
+        <form method="post">
+          <input type="hidden" name="action" value="toggle_price_flag">
+          <input type="hidden" name="kind" value="<?= $section['kind'] ?>">
+          <input type="hidden" name="id" value="<?= (int) $item['id'] ?>">
+          <button type="submit" class="price-flag <?= $flagged ? 'on' : '' ?>" aria-pressed="<?= $flagged ? 'true' : 'false' ?>" aria-label="<?= $flagLabel ?>" title="<?= $flagLabel ?>"><?= PRICE_TAG_ICON ?></button>
+        </form>
+      <?php endif; ?>
+    </div>
+    <?php
 }
 
 $budget = $pdo->query('SELECT monthly_budget FROM budget_settings WHERE id = 1')->fetchColumn();
@@ -218,6 +310,20 @@ $budgetPct = $budget !== null && $budget > 0 ? min(100, ($totalCost / $budget) *
         </p>
       <?php endif; ?>
 
+      <?php if (!empty($items) || !empty($householdItems)): ?>
+        <div class="view-toggle" role="group" aria-label="List layout">
+          <a href="<?= $backHere ?>&amp;view=category" class="<?= $view === 'category' ? 'active' : '' ?>" aria-pressed="<?= $view === 'category' ? 'true' : 'false' ?>">By section</a>
+          <a href="<?= $backHere ?>&amp;view=az" class="<?= $view === 'az' ? 'active' : '' ?>" aria-pressed="<?= $view === 'az' ? 'true' : 'false' ?>">A–Z</a>
+        </div>
+      <?php endif; ?>
+
+      <?php if ($view === 'az'): ?>
+        <div class="category-columns az-list">
+          <?php foreach ($flatItems as ['item' => $item, 'section' => $section]): ?>
+            <?php render_shop_item($item, $section, $flaggedIds, $guest); ?>
+          <?php endforeach; ?>
+        </div>
+      <?php else: ?>
       <?php foreach ($sections as $section): ?>
         <?php if ($section['heading'] !== null && !empty($section['byCategory'])): ?>
           <h3 class="section-heading"><?= htmlspecialchars($section['heading']) ?></h3>
@@ -227,40 +333,13 @@ $budgetPct = $budget !== null && $budget > 0 ? min(100, ($totalCost / $budget) *
           <div class="category-group">
           <div class="category-heading"><?= htmlspecialchars(ucfirst($category)) ?></div>
           <?php foreach ($categoryItems as $item): ?>
-            <?php
-              $checked = isset($section['checked'][$item['id']]);
-              $flagged = isset($flaggedIds[$section['kind']][$item['id']]);
-              $flagLabel = $flagged ? 'Price change marked — tap to unmark' : 'Mark price as changed';
-            ?>
-            <?php if ($guest): ?>
-              <div class="check-item <?= $checked ? 'checked' : '' ?>">
-                <input type="checkbox" <?= $checked ? 'checked' : '' ?> disabled>
-                <span class="item-name"><?= htmlspecialchars($item['name']) ?></span>
-                <span class="item-qty"><?= htmlspecialchars(buy_label($item)) ?> · R<?= number_format($item['line_total'], 2) ?></span>
-                <button type="button" class="price-flag <?= $flagged ? 'on' : '' ?>" disabled aria-label="<?= $flagged ? 'Price change marked' : 'Price unchanged' ?>"><?= PRICE_TAG_ICON ?></button>
-              </div>
-            <?php else: ?>
-              <div class="check-item <?= $checked ? 'checked' : '' ?>">
-                <form method="post" class="check-main" onclick="this.submit()">
-                  <input type="hidden" name="action" value="<?= $section['action'] ?>">
-                  <input type="hidden" name="<?= $section['field'] ?>" value="<?= (int) $item['id'] ?>">
-                  <input type="checkbox" <?= $checked ? 'checked' : '' ?> tabindex="-1" aria-label="Bought <?= htmlspecialchars($item['name'], ENT_QUOTES) ?>">
-                  <span class="item-name"><?= htmlspecialchars($item['name']) ?></span>
-                  <span class="item-qty"><?= htmlspecialchars(buy_label($item)) ?> · R<?= number_format($item['line_total'], 2) ?></span>
-                </form>
-                <form method="post">
-                  <input type="hidden" name="action" value="toggle_price_flag">
-                  <input type="hidden" name="kind" value="<?= $section['kind'] ?>">
-                  <input type="hidden" name="id" value="<?= (int) $item['id'] ?>">
-                  <button type="submit" class="price-flag <?= $flagged ? 'on' : '' ?>" aria-pressed="<?= $flagged ? 'true' : 'false' ?>" aria-label="<?= $flagLabel ?>" title="<?= $flagLabel ?>"><?= PRICE_TAG_ICON ?></button>
-                </form>
-              </div>
-            <?php endif; ?>
+            <?php render_shop_item($item, $section, $flaggedIds, $guest); ?>
           <?php endforeach; ?>
           </div>
         <?php endforeach; ?>
         </div>
       <?php endforeach; ?>
+      <?php endif; ?>
 
       <button type="button" class="btn btn-secondary" id="share-btn-2" style="margin-top:1rem;">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 10.5 15.4 6.5M8.6 13.5l6.8 4"/></svg>
@@ -290,10 +369,25 @@ $budgetPct = $budget !== null && $budget > 0 ? min(100, ($totalCost / $budget) *
   </div>
   <script src="<?= asset_url('js/mockup.js') ?>"></script>
   <script>
+    // Every tick/flag is a form post + redirect, which reloads at the top.
+    // Remember where we were and jump back after the reload.
+    function keepScroll() {
+      try { sessionStorage.setItem("shopScroll", JSON.stringify({ y: window.scrollY, url: location.pathname + location.search })); } catch (e) { /* storage blocked */ }
+    }
+    document.addEventListener("submit", keepScroll, true);
+    (function () {
+      try {
+        const saved = JSON.parse(sessionStorage.getItem("shopScroll") || "null");
+        sessionStorage.removeItem("shopScroll");
+        if (saved) window.scrollTo(0, saved.y);
+      } catch (e) { /* ignore */ }
+    })();
+  </script>
+  <script>
     (function () {
       const lines = [<?php foreach (array_merge($byCategory, $householdByCategory) as $category => $categoryItems): ?>
         <?= json_encode(ucfirst((string) $category) . ':') ?>,
-        <?php foreach ($categoryItems as $item): ?>
+        <?php foreach ($categoryItems as $item): if (!empty($item['skipped'])) continue; ?>
           <?= json_encode('- ' . $item['name'] . ' (' . format_qty($item['buy_qty']) . ' ' . $item['unit'] . ')') ?>,
         <?php endforeach; ?>
       <?php endforeach; ?>];
